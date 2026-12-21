@@ -1,0 +1,3 @@
+[workspace]
+members = ["hcxasm", "load4e"]
+resolver = "2"

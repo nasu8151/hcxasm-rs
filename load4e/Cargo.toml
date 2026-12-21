@@ -1,0 +1,14 @@
+[package]
+name = "load4e"
+version = "2.0.1"
+edition = "2021"
+description = "Serial loader for HC4e"
+
+[[bin]]
+name = "load4e"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serialport = { version = "4", default-features = false }
+serde_json = "1"

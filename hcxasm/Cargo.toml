@@ -1,0 +1,20 @@
+[package]
+name = "hcxasm"
+version = "2.0.1"
+edition = "2021"
+description = "HCx (HC4/HC4E) series assembler"
+
+[[bin]]
+name = "hcxasm"
+path = "src/main.rs"
+
+[lib]
+name = "hcxasm"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"
