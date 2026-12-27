@@ -39,7 +39,7 @@ enum OutputFormat {
 #[derive(Parser, Debug)]
 #[command(
     name = "hcxasm",
-    version = "2.0.2",
+    version = "2.1.0",
     about = "HCx(HC4/4e/4XR/8) series Assembler",
     after_help = "Output Formats:\n  \
         binary     : Binary file (.bin)\n  \

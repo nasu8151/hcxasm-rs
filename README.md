@@ -86,7 +86,7 @@ Examples:
   hcxasm program.asm
   hcxasm program.asm -o output.bin
   hcxasm program.asm -a HC4E -f ihex
-  hcxasm program.asm -o program.hex -f ihex -v```
+  hcxasm program.asm -o program.hex -f ihex -v
 ```
 
 ## アセンブリ記法の要点

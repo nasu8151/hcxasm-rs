@@ -88,6 +88,84 @@ impl LinkState {
     }
 }
 
+/// Highest address code can be placed at (Intel HEX records use 16-bit addresses).
+const MAX_ADDRESS: usize = 0xFFFF;
+
+pub fn is_org(token: &str) -> bool {
+    matches!(token.to_uppercase().as_str(), ".ORG" | ".ORGANIZE")
+}
+
+/// Parse the operands of .ORG and return the new address.
+/// Shared with the preprocessor so that both address counters stay in sync.
+pub fn parse_org(operands: &[&str], lineno: usize) -> Result<usize, String> {
+    match strip_slash_comment(operands) {
+        [operand] => {
+            let address = parse_number(operand)
+                .ok_or_else(|| format!("[Error] Invalid .ORG address: {} in line {}", operand, lineno))?;
+            if address > MAX_ADDRESS {
+                return Err(format!(
+                    "[Error] Too big .ORG address: {} in line {} (max: 0x{:04X})",
+                    operand, lineno, MAX_ADDRESS
+                ));
+            }
+            Ok(address)
+        }
+        _ => Err(format!(
+            "[Error] Invalid .ORG directive in line {} (expected: .ORG ADDRESS)",
+            lineno
+        )),
+    }
+}
+
+/// Parse the operands of .EQU and return (name, value).
+fn parse_equ<'a>(operands: &[&'a str], lineno: usize) -> Result<(&'a str, usize), String> {
+    match strip_slash_comment(operands) {
+        [name, _] if name.contains(':') => {
+            Err(format!("[Error] Invalid .EQU name: {} in line {}", name, lineno))
+        }
+        [name, value] => parse_number(value)
+            .map(|v| (*name, v))
+            .ok_or_else(|| format!("[Error] Invalid .EQU value: {} in line {}", value, lineno)),
+        _ => Err(format!(
+            "[Error] Invalid .EQU directive in line {} (expected: .EQU NAME VALUE)",
+            lineno
+        )),
+    }
+}
+
+/// Drop a trailing `// comment` from an operand list.
+fn strip_slash_comment<'t, 'a>(operands: &'t [&'a str]) -> &'t [&'a str] {
+    let end = operands
+        .iter()
+        .position(|t| t.starts_with("//"))
+        .unwrap_or(operands.len());
+    &operands[..end]
+}
+
+/// Place one byte at `address` and advance it, rejecting overlaps and out-of-range addresses.
+fn place(
+    machine_code: &mut AddrList,
+    address: &mut usize,
+    byte: u8,
+    lineno: usize,
+) -> Result<(), String> {
+    if *address > MAX_ADDRESS {
+        return Err(format!(
+            "[Error] Address 0x{:X} in line {} exceeds 0x{:04X}",
+            address, lineno, MAX_ADDRESS
+        ));
+    }
+    if let Some((_, prev)) = machine_code.get(address) {
+        return Err(format!(
+            "[Error] Address 0x{:04X} in line {} is already used by line {}",
+            address, lineno, prev
+        ));
+    }
+    machine_code.insert(*address, (byte, lineno));
+    *address += 1;
+    Ok(())
+}
+
 /// Assemble preprocessed lines into machine code.
 /// Input: slice of (processed_line, lineno)
 /// Output: AddrList mapping address -> (opcode, lineno)
@@ -117,7 +195,7 @@ pub fn assemble(
         // Label on same line as instruction
         if tokens[0].ends_with(':') {
             let label = &tokens[0][..tokens[0].len() - 1];
-            ls.add_label(label, machine_code.len())?;
+            ls.add_label(label, address)?;
             tokens.remove(0);
             if tokens.is_empty() {
                 continue;
@@ -125,6 +203,18 @@ pub fn assemble(
         }
 
         let mnemonic = tokens[0].to_uppercase();
+
+        if mnemonic == ".EQU" {
+            let (name, value) = parse_equ(&tokens[1..], *lineno)?;
+            ls.add_label(name, value)
+                .map_err(|e| format!("{} in line {}", e, lineno))?;
+            continue;
+        }
+        if is_org(&mnemonic) {
+            address = parse_org(&tokens[1..], *lineno)?;
+            continue;
+        }
+
         let opcode = inst_dict
             .get(mnemonic.as_str())
             .copied()
@@ -138,8 +228,7 @@ pub fn assemble(
                 ))
             }
             Some(InstType::Inherent) => {
-                machine_code.insert(address, (opcode, *lineno));
-                address += 1;
+                place(&mut machine_code, &mut address, opcode, *lineno)?;
             }
             Some(InstType::Register) => {
                 let operand_str = tokens.get(1).ok_or_else(|| {
@@ -153,8 +242,7 @@ pub fn assemble(
                         reg_num, lineno
                     ));
                 }
-                machine_code.insert(address, (opcode + reg_num, *lineno));
-                address += 1;
+                place(&mut machine_code, &mut address, opcode + reg_num, *lineno)?;
             }
             Some(InstType::Memory) => {
                 let page = match tokens.get(1) {
@@ -169,8 +257,7 @@ pub fn assemble(
                         page, lineno
                     ));
                 }
-                machine_code.insert(address, (opcode + page, *lineno));
-                address += 1;
+                place(&mut machine_code, &mut address, opcode + page, *lineno)?;
             }
             Some(InstType::Immediate) => {
                 let operand_str = tokens.get(1).ok_or_else(|| {
@@ -180,8 +267,7 @@ pub fn assemble(
                 if let Some(label_ref) = operand_str.strip_prefix('#') {
                     if label_ref.contains(':') && !label_ref.starts_with("0x") && !label_ref.starts_with("0b") {
                         ls.add_unresolved(label_ref, address);
-                        machine_code.insert(address, (opcode, *lineno));
-                        address += 1;
+                        place(&mut machine_code, &mut address, opcode, *lineno)?;
                         continue;
                     }
                     // Numeric immediate
@@ -194,8 +280,7 @@ pub fn assemble(
                             val, lineno
                         ));
                     }
-                    machine_code.insert(address, (opcode + val, *lineno));
-                    address += 1;
+                    place(&mut machine_code, &mut address, opcode + val, *lineno)?;
                 } else {
                     return Err(format!(
                         "Invalid immediate format: {} in line {}",
@@ -205,15 +290,13 @@ pub fn assemble(
             }
             Some(InstType::Jump) => {
                 if tokens.len() == 1 {
-                    machine_code.insert(address, (opcode, *lineno));
-                    address += 1;
+                    place(&mut machine_code, &mut address, opcode, *lineno)?;
                 } else {
                     let flag = tokens[1].to_uppercase();
                     let flag_val = jmp_conds.get(flag.as_str()).copied().ok_or_else(|| {
                         format!("Invalid jump flag: {} in line {}", flag, lineno)
                     })?;
-                    machine_code.insert(address, (opcode + flag_val, *lineno));
-                    address += 1;
+                    place(&mut machine_code, &mut address, opcode + flag_val, *lineno)?;
                 }
             }
         }
@@ -252,14 +335,18 @@ fn parse_memory_page(s: &str) -> Option<u8> {
 }
 
 fn parse_immediate(s: &str) -> Option<u8> {
-    let val = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        u8::from_str_radix(hex, 16).ok()?
+    parse_number(s)?.try_into().ok()
+}
+
+/// Parse a decimal, 0x or 0b number.
+fn parse_number(s: &str) -> Option<usize> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        usize::from_str_radix(hex, 16).ok()
     } else if let Some(bin) = s.strip_prefix("0b").or_else(|| s.strip_prefix("0B")) {
-        u8::from_str_radix(bin, 2).ok()?
+        usize::from_str_radix(bin, 2).ok()
     } else {
-        s.parse().ok()?
-    };
-    Some(val)
+        s.parse().ok()
+    }
 }
 
 /// Convert AddrList to a flat byte vector, filling gaps with `filler`.
@@ -440,5 +527,55 @@ mod tests {
         let code = make_code(&[("FOO: SM", 1), ("FOO: SM", 2)]);
         let mut ls = LinkState::new();
         assert!(assemble(&code, &mut ls, "HC4").is_err());
+    }
+
+    fn asm(lines: &[(&str, usize)]) -> Result<AddrList, String> {
+        assemble(&make_code(lines), &mut LinkState::new(), "HC4")
+    }
+
+    #[test]
+    fn test_equ_is_label() {
+        // Forward reference and case-insensitive, like ordinary labels
+        let result = asm(&[
+            ("LI #port:0", 1), ("LI #PORT:1", 2), ("LI #PORT:2", 3),
+            (".EQU PORT 0x1A5 // comment", 4), ("NP", 5),
+        ]).unwrap();
+        assert_eq!(result[&0], (0xA5, 1));
+        assert_eq!(result[&1], (0xAA, 2));
+        assert_eq!(result[&2], (0xA1, 3));
+        assert_eq!(result[&3], (0xE1, 5));
+    }
+
+    #[test]
+    fn test_equ_errors() {
+        assert!(asm(&[(".EQU N 5", 1), ("LI #N", 2)]).is_err());
+        assert!(asm(&[(".EQU N 5", 1), (".EQU n 6", 2)]).is_err());
+        assert!(asm(&[(".EQU N 5", 1), ("N: NP", 2)]).is_err());
+        for line in [".EQU", ".EQU N", ".EQU N 1 2", ".EQU N foo", ".EQU N: 1"] {
+            assert!(asm(&[(line, 1)]).is_err(), "{} should fail", line);
+        }
+    }
+
+    #[test]
+    fn test_org() {
+        let result = asm(&[
+            ("NP", 1), (".ORG 0x12", 2), ("FOO: LI #FOO:0", 3), ("LI #FOO:1", 4),
+            (".organize 4", 5), ("BAR:", 6), ("LI #BAR:0", 7),
+        ]).unwrap();
+        assert_eq!(result.len(), 4);
+        assert_eq!(result[&0], (0xE1, 1));
+        assert_eq!(result[&0x12], (0xA2, 3));
+        assert_eq!(result[&0x13], (0xA1, 4));
+        assert_eq!(result[&4], (0xA4, 7));
+    }
+
+    #[test]
+    fn test_org_errors() {
+        assert!(asm(&[("NP", 1), ("NP", 2), (".ORG 1", 3), ("NP", 4)]).is_err());
+        assert!(asm(&[(".ORG 0xFFFF", 1), ("NP", 2)]).is_ok());
+        assert!(asm(&[(".ORG 0xFFFF", 1), ("NP", 2), ("NP", 3)]).is_err());
+        for line in [".ORG", ".ORG 1 2", ".ORG foo", ".ORG 0x10000"] {
+            assert!(asm(&[(line, 1)]).is_err(), "{} should fail", line);
+        }
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::assembler::is_instruction;
+use crate::assembler::{is_instruction, is_org, parse_org};
 
 /// Scoped define store.
 #[derive(Debug, Clone)]
@@ -141,16 +141,6 @@ pub fn preprocess(
             continue;
         }
 
-        // .EQU (alias for .DEF)
-        if directive_key == ".EQU" {
-            if tokens.len() < 3 {
-                return Err(format!("[Error] Invalid .EQU directive at line {}", lineno));
-            }
-            defines.add(tokens[1], &tokens[2..].join(" "))?;
-            processed.push((String::new(), lineno, unprocessed_line, *address));
-            continue;
-        }
-
         // .MACRO
         if directive_key == ".MACRO" {
             if child {
@@ -258,6 +248,17 @@ pub fn preprocess(
             processed.extend(expanded);
             defines.pop_scope()?;
             continue;
+        }
+
+        // .ORG (optionally after a label): keep the address in sync with assemble()
+        let statement = match subst_tokens.first() {
+            Some(tok) if tok.ends_with(':') => &subst_tokens[1..],
+            _ => &subst_tokens[..],
+        };
+        if let Some((directive, operands)) = statement.split_first() {
+            if is_org(directive) {
+                *address = parse_org(operands, lineno)?;
+            }
         }
 
         processed.push((subst_line.clone(), lineno, unprocessed_line, *address));
@@ -394,5 +395,42 @@ mod tests {
         assert_eq!(replace_whole_word("LI REG1", "REG1", "r1"), "LI r1");
         assert_eq!(replace_whole_word("LI REG10", "REG1", "r1"), "LI REG10");
         assert_eq!(replace_whole_word("REG1 REG1", "REG1", "r1"), "r1 r1");
+    }
+
+    /// Every instruction line must have the same address in preprocess() and assemble().
+    fn assert_addresses_match(src: &str) -> crate::assembler::AddrList {
+        let prepped = prep(src).unwrap();
+        let code: Vec<(String, usize)> = prepped.iter().map(|(l, n, ..)| (l.clone(), *n)).collect();
+        let mut ls = crate::assembler::LinkState::new();
+        let machine_code = crate::assembler::assemble(&code, &mut ls, "HC4").unwrap();
+        let mut from_prep: Vec<(usize, usize)> = prepped
+            .iter()
+            .filter(|(l, ..)| l.split_whitespace().any(|t| is_instruction(&t.to_uppercase())))
+            .map(|(_, n, _, a)| (*a, *n))
+            .collect();
+        let mut from_asm: Vec<(usize, usize)> =
+            machine_code.iter().map(|(a, (_, n))| (*a, *n)).collect();
+        from_prep.sort();
+        from_asm.sort();
+        assert_eq!(from_prep, from_asm);
+        machine_code
+    }
+
+    #[test]
+    fn test_org_addresses_match_assembler() {
+        let mc = assert_addresses_match(
+            ".DEF BASE 0x20\n.MACRO AT ADDR\n.ORG ADDR\nNP\n.ENDM\nNP\nEND: .ORG BASE\nLI #END:0\nAT 0x30\nJP\n.ORG 0x10\nX: NP",
+        );
+        let mut addrs: Vec<usize> = mc.keys().copied().collect();
+        addrs.sort();
+        assert_eq!(addrs, vec![0, 0x10, 0x20, 0x30, 0x31]);
+        assert_eq!(mc[&0x20].0, 0xA1); // END is the address before .ORG
+    }
+
+    #[test]
+    fn test_equ_is_not_substituted() {
+        let mc = assert_addresses_match(".DEF V 0x21\n.EQU N V\nLI #N:0\nLI #N:1");
+        assert_eq!(mc[&0].0, 0xA1);
+        assert_eq!(mc[&1].0, 0xA2);
     }
 }

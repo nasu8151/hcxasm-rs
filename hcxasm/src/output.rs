@@ -38,7 +38,7 @@ pub fn write_intel_hex(path: &Path, code: &[u8]) -> Result<(), String> {
         }
         out.push_str(&format!("{:02X}\n", checksum));
 
-        address += chunk.len() as u16;
+        address = address.wrapping_add(chunk.len() as u16);
     }
 
     out.push_str(":00000001FF\n");
