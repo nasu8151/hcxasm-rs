@@ -15,6 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Git規約
 - Conventional Commits形式、本文は日本語（例: `feat: ユーザー認証にOAuth2を追加`）
 - 確認なしに自動コミット・自動pushしない
+- 個人で作っているので、指定のない場合はmainに直接コミットしても良い
 
 # 禁止事項
 - README・ドキュメントを勝手に生成・変更しない
@@ -29,8 +30,7 @@ cargo test -p hcxasm --lib test_macro_expansion   # 単一テスト
 cargo test -p hcxasm --test integration           # 下記の前提が必要
 cargo clippy --all-targets
 ```
-- 統合テストは、このリポジトリの親ディレクトリに`py/test_files/`がある前提（本家hcxasmリポジトリ内に配置する構成）。単独cloneでは5件すべて失敗する
-- 統合テストは`target/debug/hcxasm`を直接実行する
+- 統合テストは、tests/integration.rsを使用する
 - `cargo fmt`は未適用。無関係な整形差分を出さない
 
 # アーキテクチャ

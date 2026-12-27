@@ -4,11 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn project_root() -> PathBuf {
-    // hcxasm-rs/ is the workspace root; test files live two dirs up in py/test_files/
+    // hcxasm-rs/ is the workspace root; test files live one dir up in hcxasm/test_files/
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()  // hcxasm-rs/
-        .unwrap()
-        .parent()  // project root (hcxasm/)
         .unwrap()
         .to_path_buf()
 }
@@ -68,8 +66,8 @@ fn expect_assemble(input_rel: &str, expected_rel: &str, format: &str, arch: &str
 #[test]
 fn test_alltest() {
     expect_assemble(
-        "py/test_files/alltest.asm",
-        "py/test_files/alltest.hex",
+        "hcxasm/test_files/alltest.asm",
+        "hcxasm/test_files/alltest.hex",
         "ihex",
         "HC4",
     );
@@ -78,8 +76,8 @@ fn test_alltest() {
 #[test]
 fn test_countlcd() {
     expect_assemble(
-        "py/test_files/countlcd.asm",
-        "py/test_files/countlcd.hex",
+        "hcxasm/test_files/countlcd.asm",
+        "hcxasm/test_files/countlcd.hex",
         "ihex",
         "HC4",
     );
@@ -88,8 +86,8 @@ fn test_countlcd() {
 #[test]
 fn test_dice4e() {
     expect_assemble(
-        "py/test_files/dice4e.asm",
-        "py/test_files/dice4e.hex",
+        "hcxasm/test_files/dice4e.asm",
+        "hcxasm/test_files/dice4e.hex",
         "ihex",
         "HC4E",
     );
@@ -98,8 +96,8 @@ fn test_dice4e() {
 #[test]
 fn test_macrotest() {
     expect_assemble(
-        "py/test_files/macrotest.asm",
-        "py/test_files/macrotest.hex",
+        "hcxasm/test_files/macrotest.asm",
+        "hcxasm/test_files/macrotest.hex",
         "vhex",
         "HC4",
     );
@@ -108,8 +106,8 @@ fn test_macrotest() {
 #[test]
 fn test_inctest() {
     expect_assemble(
-        "py/test_files/inctest.asm",
-        "py/test_files/inctest.hex",
+        "hcxasm/test_files/inctest.asm",
+        "hcxasm/test_files/inctest.hex",
         "vhex",
         "HC4E",
     );
